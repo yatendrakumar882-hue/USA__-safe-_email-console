@@ -15,6 +15,7 @@ from datetime import datetime, timezone, timedelta
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from email.message import EmailMessage
 from email.utils import formataddr, make_msgid
+from email.policy import SMTP
 from html.parser import HTMLParser
 
 from flask import (
@@ -72,7 +73,6 @@ app.wsgi_app = ProxyFix(
     app.wsgi_app,
     x_for=1,
     x_proto=1,
-    x_host=1,
 )
 
 app.secret_key = (
@@ -238,8 +238,8 @@ def personalize(text, recipient, sender_name):
 
 
 # ==================================================
-# CONTROLLED SENDING PACE
-# SAME ORIGINAL SPEED
+# GLOBAL CONTROLLED SENDING PACE
+# ORIGINAL SPEED - UNCHANGED
 # ==================================================
 
 pace_lock = threading.Lock()
@@ -272,7 +272,7 @@ def pace_send():
 class TextExtractor(HTMLParser):
 
     def __init__(self):
-        super().__init__()
+        super().__init__(convert_charrefs=True)
         self.parts = []
 
     def handle_data(self, data):
@@ -324,7 +324,7 @@ def build_message(
         sender_name,
     )
 
-    message = EmailMessage()
+    message = EmailMessage(policy=SMTP)
 
     message["Subject"] = clean_header(
         personalized_subject,
@@ -391,6 +391,7 @@ def send_one(
     is_html,
 ):
 
+    # Preserve original global sending interval.
     pace_send()
 
     message = build_message(
@@ -425,6 +426,7 @@ def send_one(
             )
 
             if refused:
+
                 return {
                     "status": "failed",
                     "error": "Recipient refused by SMTP server.",
@@ -478,7 +480,8 @@ def send_one(
             "status": "uncertain",
             "error": (
                 "Connection error or timeout. "
-                "Check delivery before retrying."
+                "Delivery may be uncertain. "
+                "Check before retrying."
             ),
         }
 
@@ -736,7 +739,7 @@ def send_batch():
     consent = data.get("consent") is True
 
     # ----------------------------------------------
-    # RECIPIENT CONSENT
+    # CONSENT CHECK
     # ----------------------------------------------
 
     if not consent:
@@ -817,7 +820,7 @@ def send_batch():
                 "error": "Invalid recipient entry.",
             }), 400
 
-        address = item.strip().lower()
+        address = item.strip()
 
         if not valid_email(address):
             return jsonify({
@@ -827,9 +830,11 @@ def send_batch():
                 ),
             }), 400
 
-        if address not in seen:
+        normalized = address.lower()
+
+        if normalized not in seen:
             recipients.append(address)
-            seen.add(address)
+            seen.add(normalized)
 
     if not recipients:
         return jsonify({
@@ -852,7 +857,7 @@ def send_batch():
     }
 
     # ----------------------------------------------
-    # STREAM EVENT HELPER
+    # EVENT HELPER
     # ----------------------------------------------
 
     def make_event(payload):
