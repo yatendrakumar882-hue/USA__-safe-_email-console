@@ -14,7 +14,6 @@ import logging
 from datetime import datetime, timezone, timedelta
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from email.message import EmailMessage
-from email.policy import SMTP
 from email.utils import formataddr, make_msgid
 from email.parser import Parser
 from html.parser import HTMLParser
@@ -277,16 +276,10 @@ class TextExtractor(HTMLParser):
         super().__init__()
         self.parts = []
 
-    def handle_starttag(self, tag, attrs):
-        if tag.lower() in {"br", "p", "div", "li", "tr", "h1", "h2", "h3"}:
-            self.parts.append("\n")
-
-    def handle_endtag(self, tag):
-        if tag.lower() in {"p", "div", "li", "tr", "h1", "h2", "h3"}:
-            self.parts.append("\n")
-
     def handle_data(self, data):
+
         value = data.strip()
+
         if value:
             self.parts.append(value)
 
@@ -299,7 +292,7 @@ def html_to_plain_text(value):
         parser.feed(value)
         parser.close()
 
-        return re.sub(r"\n{3,}", "\n\n", " ".join(parser.parts)).strip()
+        return "\n\n".join(parser.parts)
 
     except Exception:
         return html.unescape(
@@ -332,7 +325,7 @@ def build_message(
         sender_name,
     )
 
-    message = EmailMessage(policy=SMTP)
+    message = EmailMessage()
 
     message["Subject"] = clean_header(
         personalized_subject,
@@ -834,7 +827,7 @@ def send_batch():
                 "error": "Invalid recipient entry.",
             }), 400
 
-        address = item.strip()
+        address = item.strip().lower()
 
         if not valid_email(address):
             return jsonify({
@@ -844,10 +837,9 @@ def send_batch():
                 ),
             }), 400
 
-        address_key = address.casefold()
-        if address_key not in seen:
+        if address not in seen:
             recipients.append(address)
-            seen.add(address_key)
+            seen.add(address)
 
     if not recipients:
         return jsonify({
@@ -970,9 +962,8 @@ def send_batch():
                 "uncertain": uncertain,
                 "total": total,
                 "message": (
-                    "SMTP processing finished. SMTP acceptance confirms server acceptance only; "
-                    "it does not confirm Inbox placement. Check the recipient mailbox and "
-                    "Google sender reputation/authentication signals."
+                    "SMTP processing finished. "
+                    "SMTP acceptance does not confirm Inbox delivery."
                 ),
             })
 
