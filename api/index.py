@@ -14,8 +14,9 @@ import logging
 from datetime import datetime, timezone, timedelta
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from email.message import EmailMessage
-from email.utils import formataddr, make_msgid
 from email.policy import SMTP
+from email.utils import formataddr, make_msgid
+from email.parser import Parser
 from html.parser import HTMLParser
 
 from flask import (
@@ -73,6 +74,7 @@ app.wsgi_app = ProxyFix(
     app.wsgi_app,
     x_for=1,
     x_proto=1,
+    x_host=1,
 )
 
 app.secret_key = (
@@ -95,6 +97,7 @@ app.config.update(
 # ==================================================
 
 logging.basicConfig(level=logging.INFO)
+
 logger = logging.getLogger(__name__)
 
 
@@ -124,7 +127,6 @@ EMAIL_RE = re.compile(
 
 
 def valid_email(address):
-
     if not isinstance(address, str):
         return False
 
@@ -137,7 +139,6 @@ def valid_email(address):
 
 
 def clean_header(value, limit=180):
-
     value = str(value or "")
 
     value = value.replace("\r", " ")
@@ -238,11 +239,12 @@ def personalize(text, recipient, sender_name):
 
 
 # ==================================================
-# GLOBAL CONTROLLED SENDING PACE
-# ORIGINAL SPEED - UNCHANGED
+# CONTROLLED SENDING PACE
+# SAME ORIGINAL SPEED
 # ==================================================
 
 pace_lock = threading.Lock()
+
 last_send_time = 0.0
 
 
@@ -272,13 +274,19 @@ def pace_send():
 class TextExtractor(HTMLParser):
 
     def __init__(self):
-        super().__init__(convert_charrefs=True)
+        super().__init__()
         self.parts = []
 
+    def handle_starttag(self, tag, attrs):
+        if tag.lower() in {"br", "p", "div", "li", "tr", "h1", "h2", "h3"}:
+            self.parts.append("\n")
+
+    def handle_endtag(self, tag):
+        if tag.lower() in {"p", "div", "li", "tr", "h1", "h2", "h3"}:
+            self.parts.append("\n")
+
     def handle_data(self, data):
-
         value = data.strip()
-
         if value:
             self.parts.append(value)
 
@@ -291,7 +299,7 @@ def html_to_plain_text(value):
         parser.feed(value)
         parser.close()
 
-        return "\n\n".join(parser.parts)
+        return re.sub(r"\n{3,}", "\n\n", " ".join(parser.parts)).strip()
 
     except Exception:
         return html.unescape(
@@ -391,7 +399,7 @@ def send_one(
     is_html,
 ):
 
-    # Preserve original global sending interval.
+    # Keep original sending interval.
     pace_send()
 
     message = build_message(
@@ -426,7 +434,6 @@ def send_one(
             )
 
             if refused:
-
                 return {
                     "status": "failed",
                     "error": "Recipient refused by SMTP server.",
@@ -474,14 +481,13 @@ def send_one(
             ),
         }
 
-    except (TimeoutError, OSError):
+    except (TimeoutError, OSError) as exc:
 
         return {
             "status": "uncertain",
             "error": (
                 "Connection error or timeout. "
-                "Delivery may be uncertain. "
-                "Check before retrying."
+                "Delivery may be uncertain; check before retrying."
             ),
         }
 
@@ -542,16 +548,23 @@ def security_headers(response):
 def home():
 
     if logged_in():
-        return redirect(url_for("dashboard"))
+        return redirect(
+            url_for("dashboard")
+        )
 
-    return redirect(url_for("login"))
+    return redirect(
+        url_for("login")
+    )
 
 
 # ==================================================
 # LOGIN ROUTE
 # ==================================================
 
-@app.route("/login", methods=["GET", "POST"])
+@app.route(
+    "/login",
+    methods=["GET", "POST"]
+)
 def login():
 
     error = configuration_error()
@@ -577,6 +590,7 @@ def login():
             session.clear()
 
             session["authenticated"] = True
+
             session.permanent = True
 
             csrf_token()
@@ -606,7 +620,9 @@ def login():
 def dashboard():
 
     if not logged_in():
-        return redirect(url_for("login"))
+        return redirect(
+            url_for("login")
+        )
 
     error = configuration_error()
 
@@ -704,7 +720,9 @@ def send_batch():
             "error": "Security token expired. Refresh the page.",
         }), 403
 
-    data = request.get_json(silent=True)
+    data = request.get_json(
+        silent=True
+    ) or {}
 
     if not isinstance(data, dict):
         return jsonify({
@@ -739,7 +757,7 @@ def send_batch():
     consent = data.get("consent") is True
 
     # ----------------------------------------------
-    # CONSENT CHECK
+    # CONSENT
     # ----------------------------------------------
 
     if not consent:
@@ -770,11 +788,7 @@ def send_batch():
     # SUBJECT AND BODY
     # ----------------------------------------------
 
-    if (
-        not subject
-        or not isinstance(body, str)
-        or not body.strip()
-    ):
+    if not subject or not isinstance(body, str) or not body.strip():
         return jsonify({
             "ok": False,
             "error": "Subject and message are required.",
@@ -830,11 +844,10 @@ def send_batch():
                 ),
             }), 400
 
-        normalized = address.lower()
-
-        if normalized not in seen:
+        address_key = address.casefold()
+        if address_key not in seen:
             recipients.append(address)
-            seen.add(normalized)
+            seen.add(address_key)
 
     if not recipients:
         return jsonify({
@@ -857,7 +870,7 @@ def send_batch():
     }
 
     # ----------------------------------------------
-    # EVENT HELPER
+    # NDJSON EVENT HELPER
     # ----------------------------------------------
 
     def make_event(payload):
@@ -957,8 +970,9 @@ def send_batch():
                 "uncertain": uncertain,
                 "total": total,
                 "message": (
-                    "SMTP processing finished. "
-                    "SMTP acceptance does not confirm Inbox delivery."
+                    "SMTP processing finished. SMTP acceptance confirms server acceptance only; "
+                    "it does not confirm Inbox placement. Check the recipient mailbox and "
+                    "Google sender reputation/authentication signals."
                 ),
             })
 
@@ -981,6 +995,7 @@ def send_batch():
 
         finally:
 
+            # Clear the password from the local batch snapshot.
             batch["app_password"] = ""
 
     return Response(
