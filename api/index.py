@@ -15,7 +15,6 @@ from datetime import datetime, timezone, timedelta
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from email.message import EmailMessage
 from email.utils import formataddr, make_msgid
-from email.parser import Parser
 from html.parser import HTMLParser
 
 from flask import (
@@ -96,7 +95,6 @@ app.config.update(
 # ==================================================
 
 logging.basicConfig(level=logging.INFO)
-
 logger = logging.getLogger(__name__)
 
 
@@ -126,6 +124,7 @@ EMAIL_RE = re.compile(
 
 
 def valid_email(address):
+
     if not isinstance(address, str):
         return False
 
@@ -138,6 +137,7 @@ def valid_email(address):
 
 
 def clean_header(value, limit=180):
+
     value = str(value or "")
 
     value = value.replace("\r", " ")
@@ -243,7 +243,6 @@ def personalize(text, recipient, sender_name):
 # ==================================================
 
 pace_lock = threading.Lock()
-
 last_send_time = 0.0
 
 
@@ -392,7 +391,6 @@ def send_one(
     is_html,
 ):
 
-    # Keep original sending interval.
     pace_send()
 
     message = build_message(
@@ -474,13 +472,13 @@ def send_one(
             ),
         }
 
-    except (TimeoutError, OSError) as exc:
+    except (TimeoutError, OSError):
 
         return {
             "status": "uncertain",
             "error": (
                 "Connection error or timeout. "
-                "Delivery may be uncertain; check before retrying."
+                "Check delivery before retrying."
             ),
         }
 
@@ -541,23 +539,16 @@ def security_headers(response):
 def home():
 
     if logged_in():
-        return redirect(
-            url_for("dashboard")
-        )
+        return redirect(url_for("dashboard"))
 
-    return redirect(
-        url_for("login")
-    )
+    return redirect(url_for("login"))
 
 
 # ==================================================
 # LOGIN ROUTE
 # ==================================================
 
-@app.route(
-    "/login",
-    methods=["GET", "POST"]
-)
+@app.route("/login", methods=["GET", "POST"])
 def login():
 
     error = configuration_error()
@@ -583,7 +574,6 @@ def login():
             session.clear()
 
             session["authenticated"] = True
-
             session.permanent = True
 
             csrf_token()
@@ -613,9 +603,7 @@ def login():
 def dashboard():
 
     if not logged_in():
-        return redirect(
-            url_for("login")
-        )
+        return redirect(url_for("login"))
 
     error = configuration_error()
 
@@ -713,9 +701,7 @@ def send_batch():
             "error": "Security token expired. Refresh the page.",
         }), 403
 
-    data = request.get_json(
-        silent=True
-    ) or {}
+    data = request.get_json(silent=True)
 
     if not isinstance(data, dict):
         return jsonify({
@@ -749,9 +735,7 @@ def send_batch():
 
     consent = data.get("consent") is True
 
-    # ----------------------------------------------
     # CONSENT
-    # ----------------------------------------------
 
     if not consent:
         return jsonify({
@@ -761,9 +745,7 @@ def send_batch():
             ),
         }), 400
 
-    # ----------------------------------------------
     # GMAIL CREDENTIALS
-    # ----------------------------------------------
 
     if not valid_email(gmail) or not app_password:
         return jsonify({
@@ -777,11 +759,13 @@ def send_batch():
             "error": "Invalid App Password.",
         }), 400
 
-    # ----------------------------------------------
     # SUBJECT AND BODY
-    # ----------------------------------------------
 
-    if not subject or not isinstance(body, str) or not body.strip():
+    if (
+        not subject
+        or not isinstance(body, str)
+        or not body.strip()
+    ):
         return jsonify({
             "ok": False,
             "error": "Subject and message are required.",
@@ -790,14 +774,10 @@ def send_batch():
     if len(body) > 30000:
         return jsonify({
             "ok": False,
-            "error": (
-                "Message exceeds the 30,000 character limit."
-            ),
+            "error": "Message exceeds the 30,000 character limit.",
         }), 400
 
-    # ----------------------------------------------
     # RECIPIENT VALIDATION
-    # ----------------------------------------------
 
     if (
         not isinstance(recipients_raw, list)
@@ -832,9 +812,7 @@ def send_batch():
         if not valid_email(address):
             return jsonify({
                 "ok": False,
-                "error": (
-                    f"Invalid email address: {address[:100]}"
-                ),
+                "error": f"Invalid email address: {address[:100]}",
             }), 400
 
         if address not in seen:
@@ -847,9 +825,7 @@ def send_batch():
             "error": "No valid recipients found.",
         }), 400
 
-    # ----------------------------------------------
     # IMMUTABLE BATCH SNAPSHOT
-    # ----------------------------------------------
 
     batch = {
         "gmail": gmail,
@@ -861,9 +837,7 @@ def send_batch():
         "recipients": list(recipients),
     }
 
-    # ----------------------------------------------
-    # NDJSON EVENT HELPER
-    # ----------------------------------------------
+    # STREAM EVENTS
 
     def make_event(payload):
 
@@ -874,10 +848,6 @@ def send_batch():
             )
             + "\n"
         )
-
-    # ----------------------------------------------
-    # STREAMING SENDER
-    # ----------------------------------------------
 
     def generate_events():
 
@@ -986,7 +956,6 @@ def send_batch():
 
         finally:
 
-            # Clear the password from the local batch snapshot.
             batch["app_password"] = ""
 
     return Response(
