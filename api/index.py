@@ -735,7 +735,9 @@ def send_batch():
 
     consent = data.get("consent") is True
 
-    # CONSENT
+    # ----------------------------------------------
+    # RECIPIENT CONSENT
+    # ----------------------------------------------
 
     if not consent:
         return jsonify({
@@ -745,7 +747,9 @@ def send_batch():
             ),
         }), 400
 
+    # ----------------------------------------------
     # GMAIL CREDENTIALS
+    # ----------------------------------------------
 
     if not valid_email(gmail) or not app_password:
         return jsonify({
@@ -759,7 +763,9 @@ def send_batch():
             "error": "Invalid App Password.",
         }), 400
 
+    # ----------------------------------------------
     # SUBJECT AND BODY
+    # ----------------------------------------------
 
     if (
         not subject
@@ -774,10 +780,14 @@ def send_batch():
     if len(body) > 30000:
         return jsonify({
             "ok": False,
-            "error": "Message exceeds the 30,000 character limit.",
+            "error": (
+                "Message exceeds the 30,000 character limit."
+            ),
         }), 400
 
+    # ----------------------------------------------
     # RECIPIENT VALIDATION
+    # ----------------------------------------------
 
     if (
         not isinstance(recipients_raw, list)
@@ -812,7 +822,9 @@ def send_batch():
         if not valid_email(address):
             return jsonify({
                 "ok": False,
-                "error": f"Invalid email address: {address[:100]}",
+                "error": (
+                    f"Invalid email address: {address[:100]}"
+                ),
             }), 400
 
         if address not in seen:
@@ -825,7 +837,9 @@ def send_batch():
             "error": "No valid recipients found.",
         }), 400
 
+    # ----------------------------------------------
     # IMMUTABLE BATCH SNAPSHOT
+    # ----------------------------------------------
 
     batch = {
         "gmail": gmail,
@@ -837,7 +851,9 @@ def send_batch():
         "recipients": list(recipients),
     }
 
-    # STREAM EVENTS
+    # ----------------------------------------------
+    # STREAM EVENT HELPER
+    # ----------------------------------------------
 
     def make_event(payload):
 
@@ -848,6 +864,10 @@ def send_batch():
             )
             + "\n"
         )
+
+    # ----------------------------------------------
+    # STREAMING SENDER
+    # ----------------------------------------------
 
     def generate_events():
 
